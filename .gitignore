@@ -1,0 +1,7 @@
+.workbuddy/
+node_modules/
+*.log
+.DS_Store
+_*.png
+_*.json
+_*.txt
