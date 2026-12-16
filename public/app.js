@@ -148,9 +148,12 @@
     const stats =
       `<span class="stat-like">${ICON.like}${formatCount(item.like)}</span>` +
       `<span class="stat-fav">${ICON.fav}${formatCount(item.favorite)}</span>`;
+    // 过滤后卡片的 index 是可见列表下标，点击时必须映射回原始 items 下标
+    const realIndex = state.items.indexOf(item);
+    const dataIndex = realIndex >= 0 ? realIndex : index;
     return (
       `<article class="music-card${isPlaying ? ' playing' : ''}" style="animation-delay:${Math.min(index, 14) * 22}ms">` +
-      `<div class="card-cover" data-action="play" data-index="${index}" data-bvid="${esc(item.bvid)}">` +
+      `<div class="card-cover" data-action="play" data-index="${dataIndex}" data-bvid="${esc(item.bvid)}">` +
       '<div class="vinyl">' +
       '<div class="vinyl-label">' +
       (cover ? `<img src="${esc(cover)}" alt="" loading="lazy" onerror="this.style.opacity=0" />` : '') +
@@ -161,13 +164,13 @@
       `<span class="card-duration">${esc(normalizeDuration(item.duration))}</span>` +
       '</div>' +
       '<div class="card-body">' +
-      `<div class="card-title" data-action="play" data-index="${index}" title="${esc(item.title)}">${esc(item.title)}</div>` +
+      `<div class="card-title" data-action="play" data-index="${dataIndex}" data-bvid="${esc(item.bvid)}" title="${esc(item.title)}">${esc(item.title)}</div>` +
       `<div class="card-author">UP · ${esc(item.author || '未知 UP')}</div>` +
       `<div class="card-stats">${stats}</div>` +
       '<div class="card-actions">' +
-      `<button class="mini-action" data-action="parts" data-index="${index}">选集</button>` +
-      `<button class="mini-action" data-action="add" data-index="${index}">+ 列表</button>` +
-      `<button class="mini-action" data-action="recommend" data-index="${index}">相似</button>` +
+      `<button class="mini-action" data-action="parts" data-index="${dataIndex}" data-bvid="${esc(item.bvid)}">选集</button>` +
+      `<button class="mini-action" data-action="add" data-index="${dataIndex}" data-bvid="${esc(item.bvid)}">+ 列表</button>` +
+      `<button class="mini-action" data-action="recommend" data-index="${dataIndex}" data-bvid="${esc(item.bvid)}">相似</button>` +
       '</div></div></article>'
     );
   }
@@ -366,7 +369,11 @@
     const target = event.target.closest('[data-action]');
     if (!target) return;
     const index = Number(target.dataset.index);
-    const item = state.items[index];
+    // 优先按 bvid 定位，避免任何筛选/分页导致下标错位时点错视频
+    const bvid = target.dataset.bvid;
+    const item = bvid
+      ? state.items.find((x) => x.bvid === bvid) || state.items[index]
+      : state.items[index];
     if (!item) return;
     if (target.dataset.action === 'play') {
       playFromCatalog(item);
@@ -619,7 +626,13 @@
       }
       if (!cid) throw new Error('无法确定播放分段');
       // 详情加载后刷新一次，让选集按钮及时出现
-      if (detail) updateNowPlaying(track);
+      if (detail) {
+        updateNowPlaying(track);
+        const pageCount = (detail.pages || []).length;
+        if (pageCount >= 2 && !track.part) {
+          toast(`该视频有 ${pageCount} 个分段，点击播放栏「选集」可切换`, 'success');
+        }
+      }
       const play = await api(
         `/api/playurl?bvid=${encodeURIComponent(track.bvid)}&cid=${encodeURIComponent(cid)}`
       );
