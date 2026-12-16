@@ -216,6 +216,19 @@ svg { width: 20px; height: 20px; fill: currentColor; display: block; }
 .head-title h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; letter-spacing: 0.2px; }
 .head-title p { margin: 0; color: var(--text-muted); font-size: 12px; }
 .head-actions { display: flex; align-items: center; gap: 10px; }
+/* 语言切换 */
+.lang-switch {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px; border: 1px solid var(--line);
+  border-radius: 20px; background: var(--bg-elev-2);
+}
+.lang-switch button {
+  min-width: 28px; padding: 4px 7px; border-radius: 16px;
+  color: var(--text-muted); font-size: 11px; font-weight: 650; line-height: 1;
+  white-space: nowrap; transition: color 0.15s, background 0.15s;
+}
+.lang-switch button:hover { color: var(--accent); }
+.lang-switch button.active { color: var(--accent); background: var(--accent-soft); }
 .source-chip {
   padding: 6px 11px;
   border: 1px solid var(--line);
