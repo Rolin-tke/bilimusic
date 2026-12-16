@@ -35,6 +35,8 @@
     loadToken: 0,
     switching: false,
     onlyMusic: true,
+    parts: null, // 当前选集弹窗上下文 { item, detail }
+    detailCache: new Map(), // bvid -> detail（含分P），减少重复请求
   };
 
   /* ------------------------------ 工具 ------------------------------ */
@@ -97,6 +99,18 @@
     return json;
   }
 
+  /** 拉取并缓存视频详情（含分P列表） */
+  async function getDetailCached(bvid) {
+    if (state.detailCache.has(bvid)) return state.detailCache.get(bvid);
+    const data = await api(`/api/detail?bvid=${encodeURIComponent(bvid)}`);
+    const detail = data.detail;
+    state.detailCache.set(bvid, detail);
+    if (state.detailCache.size > 80) {
+      state.detailCache.delete(state.detailCache.keys().next().value);
+    }
+    return detail;
+  }
+
   /* ------------------------------ 内容区状态 ------------------------------ */
 
   function setState(kind, options) {
@@ -151,8 +165,9 @@
       `<div class="card-author">UP · ${esc(item.author || '未知 UP')}</div>` +
       `<div class="card-stats">${stats}</div>` +
       '<div class="card-actions">' +
-      `<button class="mini-action" data-action="add" data-index="${index}">+ 播放列表</button>` +
-      `<button class="mini-action" data-action="recommend" data-index="${index}">相似推荐</button>` +
+      `<button class="mini-action" data-action="parts" data-index="${index}">选集</button>` +
+      `<button class="mini-action" data-action="add" data-index="${index}">+ 列表</button>` +
+      `<button class="mini-action" data-action="recommend" data-index="${index}">相似</button>` +
       '</div></div></article>'
     );
   }
@@ -305,10 +320,15 @@
 
   /* ------------------------------ 播放列表 ------------------------------ */
 
+  /** 播放列表去重键：同一视频的不同分P（cid 不同）可共存 */
+  function trackKey(item) {
+    return `${item.bvid || ''}::${item.cid || ''}`;
+  }
+
   function addToPlaylist(item, notify) {
-    const existing = state.playlist.findIndex((t) => t.bvid === item.bvid);
+    const existing = state.playlist.findIndex((t) => trackKey(t) === trackKey(item));
     if (existing >= 0) {
-      if (notify) toast('这首歌已经在播放列表中');
+      if (notify) toast('该分段已经在播放列表中');
       return existing;
     }
     state.playlist.push({ ...item });
@@ -350,6 +370,8 @@
     if (!item) return;
     if (target.dataset.action === 'play') {
       playFromCatalog(item);
+    } else if (target.dataset.action === 'parts') {
+      openParts(item);
     } else if (target.dataset.action === 'add') {
       addToPlaylist(item, true);
     } else if (target.dataset.action === 'recommend') {
@@ -397,6 +419,131 @@
     toast('播放列表已清空');
   };
 
+  /* ------------------------------ 选集 ------------------------------ */
+
+  function closeParts() {
+    $('partsModal').hidden = true;
+    state.parts = null;
+  }
+
+  function openParts(item) {
+    state.parts = { item, detail: null, token: Symbol('parts') };
+    const token = state.parts.token;
+    $('partsModal').hidden = false;
+    $('partsHeading').textContent = '视频选集';
+    $('partsSubtitle').textContent = item.title || '选择一个分段开始播放';
+    $('partsCount').textContent = '';
+    $('partsAddAll').hidden = true;
+    $('partsBody').innerHTML =
+      '<div class="parts-loading"><div class="spinner"></div><span>正在加载分段…</span></div>';
+
+    getDetailCached(item.bvid)
+      .then((detail) => {
+        if (!state.parts || state.parts.token !== token) return;
+        state.parts.detail = detail;
+        renderParts();
+      })
+      .catch((err) => {
+        if (!state.parts || state.parts.token !== token) return;
+        $('partsBody').innerHTML =
+          '<div class="parts-error"><div class="state-art">!</div><h3>分段加载失败</h3>' +
+          `<p>${esc(err.message)}</p>` +
+          '<button class="retry-btn" id="partsRetry">重新加载</button></div>';
+        $('partsRetry').onclick = () => openParts(item);
+      });
+  }
+
+  /** 用某个分P构造播放曲目：继承封面/UP/统计，替换为该P的标题、cid、时长 */
+  function partToTrack(item, page) {
+    return {
+      bvid: item.bvid,
+      cid: String(page.cid),
+      title: page.part ? `P${page.page} · ${page.part}` : `P${page.page} · ${item.title}`,
+      cover: item.cover,
+      author: item.author,
+      like: item.like,
+      favorite: item.favorite,
+      duration: page.duration || item.duration,
+      part: page.page,
+      source: 'part',
+    };
+  }
+
+  function renderParts() {
+    const ctx = state.parts;
+    if (!ctx || !ctx.detail) return;
+    const detail = ctx.detail;
+    const pages = detail.pages || [];
+    $('partsSubtitle').textContent = detail.title || ctx.item.title || '';
+    $('partsCount').innerHTML = `共 <b>${pages.length}</b> 个分段`;
+    $('partsAddAll').hidden = pages.length < 1;
+
+    if (!pages.length) {
+      $('partsBody').innerHTML =
+        '<div class="parts-empty"><div class="state-art">♫</div><h3>该视频没有分段</h3>' +
+        '<p>这是一个单段视频，可以直接播放</p>' +
+        '<button class="retry-btn" id="partsPlayOne">播放这个视频</button></div>';
+      $('partsPlayOne').onclick = () => {
+        closeParts();
+        playFromCatalog(ctx.item);
+      };
+      return;
+    }
+
+    const cur = state.currentTrack;
+    $('partsBody').innerHTML =
+      '<div class="parts-grid">' +
+      pages
+        .map((page) => {
+          const active =
+            !!cur && cur.bvid === ctx.item.bvid && String(cur.cid) === String(page.cid);
+          return (
+            `<button class="part-item${active ? ' active' : ''}" data-page="${page.page}" ` +
+            `title="${esc(page.part || '')}">` +
+            `<span class="part-no">P${page.page}</span>` +
+            `<span class="part-name">${esc(page.part || `第 ${page.page} 段`)}</span>` +
+            (active ? '<span class="part-playing"></span>' : '') +
+            `<span class="part-dur">${esc(normalizeDuration(page.duration))}</span>` +
+            '</button>'
+          );
+        })
+        .join('') +
+      '</div>';
+
+    $('partsBody').querySelectorAll('.part-item').forEach((btn) => {
+      btn.onclick = () => {
+        const page = pages.find((p) => p.page === Number(btn.dataset.page));
+        if (!page) return;
+        closeParts();
+        const track = partToTrack(ctx.item, page);
+        const index = addToPlaylist(track, false);
+        playIndex(index);
+        toast(`已切换到 P${page.page}`, 'success');
+      };
+    });
+  }
+
+  function addAllParts() {
+    const ctx = state.parts;
+    if (!ctx || !ctx.detail) return;
+    const pages = ctx.detail.pages || [];
+    if (!pages.length) return;
+    let added = 0;
+    pages.forEach((page) => {
+      const track = partToTrack(ctx.item, page);
+      if (trackKey(track) === trackKey(state.currentTrack || {})) return;
+      const before = state.playlist.length;
+      addToPlaylist(track, false);
+      if (state.playlist.length > before) added++;
+    });
+    closeParts();
+    toast(added ? `已加入 ${added} 个分段到播放列表` : '这些分段都已在播放列表中', 'success');
+  }
+
+  $('partsClose').onclick = closeParts;
+  $('partsMask').onclick = closeParts;
+  $('partsAddAll').onclick = addAllParts;
+
   /* ------------------------------ 播放器 ------------------------------ */
 
   function resetNowPlaying() {
@@ -408,6 +555,7 @@
     $('totalTime').textContent = '00:00';
     $('progress').value = 0;
     setRangeFill($('progress'), 0);
+    $('npPartsBtn').hidden = true;
     document.title = 'BiliMusic · 哔哩听歌';
     updatePlayingCards();
   }
@@ -420,6 +568,11 @@
       : '<span>♪</span>';
     $('npCover').classList.toggle('has-track', !!track.cover);
     document.title = `${track.title || '音乐'} - BiliMusic`;
+    // 若当前曲目有分P信息，显示选集入口
+    const pages = (track && state.detailCache.get(track.bvid) || {}).pages;
+    const count = pages ? pages.length : 0;
+    $('npPartsBtn').hidden = count < 2;
+    if (count >= 2) $('npPartsBtn').textContent = `选集 ${count}`;
   }
 
   function setPlayIcon(playing) {
@@ -452,12 +605,21 @@
     $('progressBuffer').style.width = '0';
 
     try {
-      let cid = track.cid;
-      if (!cid) {
-        const detail = await api(`/api/detail?bvid=${encodeURIComponent(track.bvid)}`);
-        cid = detail.detail.cid;
-        track.cid = cid;
+      // 详情带分P列表：既有 cid 时也要加载，便于播放栏显示选集入口
+      let detail = null;
+      try {
+        detail = await getDetailCached(track.bvid);
+      } catch (err) {
+        console.warn('[detail] 加载失败，尝试直接播放:', err.message);
       }
+      let cid = track.cid;
+      if (!cid && detail) {
+        cid = detail.cid;
+        track.cid = String(cid);
+      }
+      if (!cid) throw new Error('无法确定播放分段');
+      // 详情加载后刷新一次，让选集按钮及时出现
+      if (detail) updateNowPlaying(track);
       const play = await api(
         `/api/playurl?bvid=${encodeURIComponent(track.bvid)}&cid=${encodeURIComponent(cid)}`
       );
@@ -558,6 +720,19 @@
   $('playBtn').onclick = togglePlay;
   $('nextBtn').onclick = nextTrack;
   $('prevBtn').onclick = previousTrack;
+  $('npPartsBtn').onclick = () => {
+    const track = state.currentTrack;
+    if (!track) return;
+    const item = {
+      bvid: track.bvid,
+      title: track.title,
+      cover: track.cover,
+      author: track.author,
+      like: track.like,
+      favorite: track.favorite,
+    };
+    openParts(item);
+  };
 
   function syncModeUI() {
     $('modeLabel').textContent = MODES.find((m) => m.key === state.mode).label;
@@ -721,6 +896,10 @@
   };
 
   document.addEventListener('keydown', (event) => {
+    if (event.code === 'Escape' && !$('partsModal').hidden) {
+      closeParts();
+      return;
+    }
     if (event.code !== 'Space') return;
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;

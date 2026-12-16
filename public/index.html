@@ -103,6 +103,7 @@
           <div class="np-title" id="npTitle">未在播放</div>
           <div class="np-author" id="npAuthor">选择一首音乐开始</div>
         </div>
+        <button class="np-parts-btn" id="npPartsBtn" title="选择分段" hidden>选集</button>
       </div>
 
       <div class="player-center">
@@ -141,6 +142,27 @@
         <input type="range" id="volume" min="0" max="100" value="80" aria-label="音量" />
       </div>
     </footer>
+  </div>
+
+  <!-- 选集弹窗 -->
+  <div class="modal" id="partsModal" hidden>
+    <div class="modal-mask" id="partsMask"></div>
+    <div class="modal-dialog parts-dialog" role="dialog" aria-modal="true" aria-labelledby="partsHeading">
+      <div class="modal-head">
+        <div class="modal-head-text">
+          <h2 id="partsHeading">视频选集</h2>
+          <p id="partsSubtitle">选择一个分段开始播放</p>
+        </div>
+        <button class="modal-close" id="partsClose" title="关闭" aria-label="关闭">×</button>
+      </div>
+      <div class="parts-toolbar">
+        <span class="parts-count" id="partsCount"></span>
+        <button class="parts-addall" id="partsAddAll">＋ 全部加入播放列表</button>
+      </div>
+      <div class="parts-body" id="partsBody">
+        <div class="parts-loading"><div class="spinner"></div><span>正在加载分段…</span></div>
+      </div>
+    </div>
   </div>
 
   <video id="audio" preload="metadata" playsinline></video>

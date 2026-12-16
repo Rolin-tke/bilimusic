@@ -384,7 +384,12 @@ async function getDetail(bvid) {
       cover: absoluteCover(d.pic),
       author: cleanText((d.owner && d.owner.name) || ''),
       duration: formatDuration(d.duration),
-      pages: (d.pages || []).map((p) => ({ cid: p.cid, page: p.page, part: cleanText(p.part) })),
+      pages: (d.pages || []).map((p) => ({
+        cid: p.cid,
+        page: p.page,
+        part: cleanText(p.part),
+        duration: formatDuration(p.duration),
+      })),
     };
   });
 }
